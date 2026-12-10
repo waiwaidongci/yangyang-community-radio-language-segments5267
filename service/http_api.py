@@ -84,13 +84,46 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 raise ServiceError(400, "invalid_limit", "Use one limit between 1 and 100") from exc
             return 200, {"events": app.recent_actions(limit)}
+        rest = self.rest_get_route(target)
+        if rest is not None:
+            return rest
         raise ServiceError(404, "not_found", "Unknown endpoint")
 
-    def post_route(self):
-        target = urlsplit(self.path)
-        parts = target.path.split("/")
-        if len(parts) != 4 or parts[1:3] != ["v1", "actions"] or not parts[3] or target.query:
-            raise ServiceError(404, "not_found", "Unknown endpoint")
+    def rest_get_route(self, target):
+        """Convenience REST read routes for joint checkout bills."""
+        app = self.server.app
+        parts = [unquote(part) for part in target.path.split("/") if part != ""]
+        if len(parts) >= 2 and parts[0] == "v1" and parts[1] == "joint-checkouts":
+            if len(parts) == 2:
+                values = parse_qs(target.query, max_num_fields=2, keep_blank_values=True)
+                try:
+                    limit = int(values.get("limit", ["50"])[0]) if values else 50
+                    if not 1 <= limit <= 200:
+                        raise ValueError
+                except ValueError as exc:
+                    raise ServiceError(400, "invalid_limit", "Use one limit between 1 and 200") from exc
+                result = app.dispatch("list-joint-bills", {"limit": limit})[0]
+                return 200, {"result": result, "replayed": False}
+            bill_id = parts[2]
+            if len(parts) == 3:
+                result = app.dispatch("read-joint-bill", {"checkout_id": bill_id})[0]
+                return 200, {"result": result, "replayed": False}
+            if len(parts) == 4 and parts[3] == "coverage":
+                result = app.dispatch("verify-broadcast-coverage",
+                                      {"checkout_id": bill_id})[0]
+                return 200, {"result": result, "replayed": False}
+            if len(parts) == 4 and parts[3] == "entitlement":
+                values = parse_qs(target.query, max_num_fields=2, keep_blank_values=True)
+                station = values.get("station", values.get("station_id", [""]))[0]
+                result = app.dispatch("read-broadcast-entitlement",
+                                      {"checkout_id": bill_id, "station_id": station})[0]
+                return 200, {"result": result, "replayed": False}
+        if len(parts) == 3 and parts[0] == "v1" and parts[1] in {"bills", "joint-bills"}:
+            result = app.dispatch("read-joint-bill", {"bill_id": parts[2]})[0]
+            return 200, {"result": result, "replayed": False}
+        return None
+
+    def read_json_body(self):
         if self.headers.get_content_type() != "application/json":
             raise ServiceError(415, "unsupported_media_type", "Use application/json")
         if self.headers.get("Transfer-Encoding"):
@@ -107,10 +140,39 @@ class Handler(BaseHTTPRequestHandler):
         identifiers = self.headers.get_all("Idempotency-Key", [])
         if len(identifiers) > 1:
             raise ServiceError(400, "invalid_request_id", "Provide one Idempotency-Key")
-        result, replayed = self.server.app.dispatch(
-            unquote(parts[3]), decode(raw), identifiers[0] if identifiers else None,
-        )
+        return decode(raw), identifiers[0] if identifiers else None
+
+    def dispatch_envelope(self, action, data, request_id):
+        result, replayed = self.server.app.dispatch(action, data, request_id)
         return 200, {"result": result, "replayed": replayed}
+
+    def post_route(self):
+        target = urlsplit(self.path)
+        parts = target.path.split("/")
+        # Generic action contract: /v1/actions/{action} (query strings are rejected).
+        if len(parts) == 4 and parts[1:3] == ["v1", "actions"] and parts[3] and not target.query:
+            data, request_id = self.read_json_body()
+            return self.dispatch_envelope(unquote(parts[3]), data, request_id)
+        rest = self.rest_post_route(target)
+        if rest is not None:
+            return rest
+        raise ServiceError(404, "not_found", "Unknown endpoint")
+
+    def rest_post_route(self, target):
+        parts = [unquote(part) for part in target.path.split("/") if part != ""]
+        if len(parts) == 2 and parts == ["v1", "joint-checkouts"] and not target.query:
+            data, request_id = self.read_json_body()
+            return self.dispatch_envelope("joint-checkout", data, request_id)
+        if (len(parts) == 4 and parts[0] == "v1" and parts[1] == "joint-checkouts"
+                and parts[3] == "issue" and not target.query):
+            bill_id = parts[2]
+            data, request_id = self.read_json_body()
+            if not isinstance(data, dict):
+                raise ServiceError(400, "invalid_json", "Expected a JSON object")
+            data = dict(data)
+            data.setdefault("checkout_id", bill_id)
+            return self.dispatch_envelope("issue-broadcast-program", data, request_id)
+        return None
 
 
 def serve(app, host, port):

@@ -1,0 +1,33 @@
+{
+  "checkout_id": "co-harbor-weekend-001",
+  "event": {
+    "event_id": "harbor-voice-weekend-relay",
+    "title": "港湾之声周末巡播",
+    "start": 0,
+    "end": 7200
+  },
+  "licenses": [
+    {"license_id": "license-part-1", "start": 0, "end": 3600, "price": 400},
+    {"license_id": "license-part-2", "start": 3600, "end": 7200, "price": 420}
+  ],
+  "groups": [
+    {
+      "group_id": "north-coast-group",
+      "group_price": 640,
+      "stations": [
+        {"station_id": "jia-fm", "quote": 100, "size": "small"},
+        {"station_id": "yi-fm", "quote": 200, "size": "medium"},
+        {"station_id": "bing-fm", "quote": 300, "size": "large"}
+      ]
+    },
+    {
+      "group_id": "south-bay-group",
+      "group_price": 540,
+      "stations": [
+        {"station_id": "ding-am", "quote": 180, "size_rank": 1},
+        {"station_id": "wu-am", "quote": 190, "size_rank": 2},
+        {"station_id": "ji-am", "quote": 190, "size_rank": 2}
+      ]
+    }
+  ]
+}

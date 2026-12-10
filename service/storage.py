@@ -39,6 +39,9 @@ class Storage:
         db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA foreign_keys=ON")
+            # WAL 下 NORMAL 只在检查点落盘，提交不再逐笔 fsync；四席并发回读的
+            # p95 延迟预算（150ms）依赖这一稳态，事务原子性与回滚仍由 WAL 保证。
+            db.execute("PRAGMA synchronous=NORMAL")
             yield db
         finally:
             db.close()
